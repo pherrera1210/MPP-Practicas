@@ -8,11 +8,11 @@
 
 extern double aplicar_mh(const double *, int, int, int, int, double, int *);
 
-static double mseconds() {
+/*static double mseconds() {
 	struct timeval t;
 	gettimeofday(&t, NULL);
 	return t.tv_sec*1000 + t.tv_usec/1000;
-}
+}*/
 
 int main(int argc, char **argv)
 {
@@ -50,11 +50,11 @@ int main(int argc, char **argv)
 	#ifdef TIME
 		// sincroniza todas las islas antes de medir
 		MPI_Barrier(MPI_COMM_WORLD); 
-		double ti = mseconds();
+		// double ti = mseconds();
 	#endif
 	
 	//	Call Metaheuristic
-	double value = aplicar_mh(d, n, m, n_gen, tam_pob, m_rate, sol);
+	aplicar_mh(d, n, m, n_gen, tam_pob, m_rate, sol);
 	
 	int rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -62,9 +62,9 @@ int main(int argc, char **argv)
 	#ifdef TIME
 		// espera a que todas terminen para congelar el reloj
 		MPI_Barrier(MPI_COMM_WORLD);
-		double tf = mseconds();
-		if (rank == 0)
-			printf("Execution Time: %.2lf sec\n", (tf - ti)/1000);
+		// double tf = mseconds();
+		// if (rank == 0)
+			// printf("Execution Time: %.2lf sec\n", (tf - ti)/1000);
 	#endif
 	
 	

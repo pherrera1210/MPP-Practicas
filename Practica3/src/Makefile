@@ -1,26 +1,18 @@
 CC = mpicc
-CFLAGS = -O3 -Wall -std=c99 -g -fopenmp
+CFLAGS = -O3 -std=c99 -g -Wall
 
+mpi: main.c mh.c io.c
+	$(CC) $(CFLAGS) main.c mh.c io.c -lm -o mpi -DTIME
 
-EXEC_SEC = sec
-EXEC_PARALLEL = parallel
-OUTFILE = ../output/out
-C_FILES = main.c io.c mh.c
-
-# Versión secuencial
-sec: $(C_FILES)
-	$(CC) $(CFLAGS) $(C_FILES) -o $(EXEC_SEC) -DTIME -DDEBUG
-
-test_sec:
-	./$(EXEC_SEC) $(N) $(M) $(N_GEN) $(T_POB) $(M_RATE) >> $(OUTFILE)_$(N)_$(M)_$(N_GEN)_$(T_POB)_$(M_RATE).txt
-
-
-# Versión paralela
-parallel: $(C_FILES)
-	$(CC) $(CFLAGS) $(C_FILES) -o $(EXEC_PARALLEL) -DTIME -DDEBUG
-
-test_parallel:
-	mpirun -oversubscribe -np $(HILOS) ./$(EXEC_PARALLEL) $(N) $(M) $(N_GEN) $(T_POB) $(M_RATE) < ../input/input_$(N)_$(M)_$(N_GEN)_$(T_POB).txt >> $(OUTFILE)_$(N)_$(M)_$(N_GEN)_$(T_POB)_$(M_RATE)_hilos$(HILOS).txt
+run_mpi:
+	mpirun --oversubscribe -np 1 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 2 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 4 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 6 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 12 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 18 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 24 ./mpi 5000 2000 1 360 0.1 >> ../output/out
+	mpirun --oversubscribe -np 30 ./mpi 5000 2000 1 360 0.1 >> ../output/out
 
 clean:
-	rm -f $(EXEC_SEC) $(EXEC_PARALLEL)
+	rm -f sec

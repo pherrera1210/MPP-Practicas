@@ -6,7 +6,6 @@
 #include <unistd.h>
 #include <stddef.h>
 #include <mpi.h>
-#include <omp.h>
 #include "../include/mh.h"
 
 #define PRINT 0
@@ -14,16 +13,13 @@
 #define MAX_ITER_SIN_MEJORA 5
 
 // Parámetros de migración
-#define NGM 10 // Frecuencia de migración (cada 10 generaciones)
-#define NEM 2  // Número de individuos migrantes por isla
-
-unsigned int seed;
-#pragma omp threadprivate(seed)
+#define NGM 1 // Frecuencia de migración (cada 10 generaciones)
+#define NEM 2 // Número de individuos migrantes por isla
 
 void crear_tipo_datos(int m, MPI_Datatype *tipo_individuo);
 
 int aleatorio(int n) {
-	return (rand_r(&seed) % n);  // genera un numero aleatorio entre 0 y n-1
+	return (rand() % n);  // genera un numero aleatorio entre 0 y n-1
 }
 
 int find_element(int *array, int end, int element)
@@ -93,11 +89,7 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 	MPI_Comm_size(MPI_COMM_WORLD, &num_procs);
 
 	// Inicializa una semilla única para cada pareja
-	omp_set_dynamic(0);
-	#pragma omp parallel
-	{
-		seed = (unsigned int)(time(NULL) ^ (getpid() << 8) ^ (rank << 16) ^ omp_get_thread_num());
-	}
+	srand(time(NULL) + getpid() + rank);
 	int i, g, mutation_start;
 	
 	// definimos el tipo derivado de MPI para Individuo
@@ -110,8 +102,18 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 	Individuo **poblacion = (Individuo **) malloc(tam_pob_isla * sizeof(Individuo *));
 	assert(poblacion);
 	
+	// Variables para la cuestión 5
+	double t_inicio_total, t_fin_total;
+	double t_inicio_cmp, t_cmp = 0.0;
+	double t_inicio_cmc, t_cmc = 0.0;
+	double t_inicio_ord, t_ord = 0.0;
+	
+	// Sincronizamos todos los procesos antes de empezar a medir
+	MPI_Barrier(MPI_COMM_WORLD);
+	t_inicio_total = MPI_Wtime();
+	t_inicio_cmp = MPI_Wtime();
+	
 	// crea cada individuo
-	#pragma omp parallel for private(i) schedule(static)
 	for(i = 0; i < tam_pob_isla; i++) {
 		poblacion[i] = (Individuo *) malloc(sizeof(Individuo));
 		crear_individuo(n, m, poblacion[i]->array_int);
@@ -148,7 +150,6 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 
 		// cruce local
 		// los hijos de los ascendientes mas aptos sustituyen a la ultima mitad de los individuos menos aptos
-		#pragma omp parallel for private(i) schedule(guided)
 		for(i = 0; i < (tam_pob_isla/2) - 1; i += 2) {
 			cruzar(poblacion[i], poblacion[i+1], poblacion[tam_pob_isla/2 + i], poblacion[tam_pob_isla/2 + i + 1], n, m);
 		}
@@ -156,14 +157,12 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 		// mutacion local
 		// inicia la mutacion a partir de 1/4 de la poblacion
 		mutation_start = tam_pob_isla / 4;
-		#pragma omp parallel for private(i) schedule(guided)
 		for(i = mutation_start; i < tam_pob_isla; i++) {
 			mutar(poblacion[i], n, m, m_rate);
 		}
 		
 		// evaluación del fitness local
 		// recalcula el fitness del individuo
-		#pragma omp parallel for private(i) schedule(static)
 		for(i = 0; i < tam_pob_isla; i++) {
 			fitness(d, poblacion[i], n, m);
 		}
@@ -171,12 +170,9 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 		// ordena individuos segun la funcion de bondad (mayor "fitness" --> mas aptos)
 		qsort(poblacion, tam_pob_isla, sizeof(Individuo *), comp_fitness);
 		
-		if (PRINT) {
-			printf("Generacion %d - ", g);
-			printf("Fitness = %.0lf\n", poblacion[0]->fitness);
-		}
+		t_cmp += (MPI_Wtime() - t_inicio_cmp);
 
-		if (hay_migracion && (g > 0) && (g % NGM == 0)) {
+		if (hay_migracion && (g % NGM == 0)) {
  
 			if (rank != 0) {
 				// copia contigua de los NEM mejores individuos de la isla
@@ -190,22 +186,33 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 			} else {
 				// el bloque propio del maestro se deja directamente en la posición 0 del buffer
 				// y se usa MPI_IN_PLACE para que no se envíe a sí mismo
+				t_inicio_cmc = MPI_Wtime();
 				for (i = 0; i < NEM; i++) copiar_individuo(&recv_all[i], poblacion[i], m);
 				MPI_Gather(MPI_IN_PLACE, NEM, MPI_INDIVIDUO, recv_all, NEM, MPI_INDIVIDUO, 0, MPI_COMM_WORLD);
+				t_cmc += (MPI_Wtime() - t_inicio_cmc);
  
 				// mezcla y ordenación global
+				t_inicio_ord = MPI_Wtime();
 				int total = num_procs * NEM;
 				for (i = 0; i < total; i++) orden[i] = &recv_all[i];
 				qsort(orden, total, sizeof(Individuo *), comp_fitness);
 				for (i = 0; i < total; i++) copiar_individuo(&send_all[i], orden[i], m);
+				t_ord += (MPI_Wtime() - t_inicio_ord);
  
 				// el proceso p recibe el bloque send_all[p*NEM .. p*NEM+NEM-1];
 				// el bloque 0 se queda en el maestro
+				t_inicio_cmc = MPI_Wtime();
 				MPI_Scatter(send_all, NEM, MPI_INDIVIDUO, MPI_IN_PLACE, NEM, MPI_INDIVIDUO, 0, MPI_COMM_WORLD);
+				t_cmc += (MPI_Wtime() - t_inicio_cmc);
  
+ 				t_inicio_cmp = MPI_Wtime();
 				incorporar_migrantes(poblacion, tam_pob_isla, send_all, m);
+				t_cmp += (MPI_Wtime() - t_inicio_cmp);
 			}
 		}
+		
+		//Reiniciamos t_inicio_cmp por si hubiera más generaciones
+		t_inicio_cmp = MPI_Wtime();
 	}
 
 	// elección de la mejor solución global
@@ -230,6 +237,15 @@ double aplicar_mh(const double *d, int n, int m, int n_gen, int tam_pob, double 
 		mejor_valor_final = mejor_global->fitness;
  
 		free(finales);
+	}
+	
+	//Sincronizamos al final y mostramos los 4 tiempos
+	MPI_Barrier(MPI_COMM_WORLD);
+	t_fin_total = MPI_Wtime();
+	double t_total = t_fin_total - t_inicio_total;
+	
+	if (rank == 0) {
+		printf("%d\t%.6f\t%.6f\t%.6f\t%.6f\n", num_procs, t_total, t_cmp, t_cmc, t_ord);
 	}
 
 	// liberación de memoria
