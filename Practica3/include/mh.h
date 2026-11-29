@@ -1,7 +1,7 @@
 #ifndef _MH
 #define _MH
 	
-#define MAX 1000
+#define MAX 30000
 
 	typedef struct {
 		int array_int[MAX];
